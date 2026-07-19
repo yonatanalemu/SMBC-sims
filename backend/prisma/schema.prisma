@@ -1,0 +1,164 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  admin
+  registrar
+  dept_head
+  teacher
+  finance
+  student
+}
+
+enum ExamStatus {
+  draft
+  pending
+  approved
+  rejected
+}
+
+enum GradeStatus {
+  pending
+  approved
+  rejected
+}
+
+enum PaymentStatus {
+  pending
+  paid
+  failed
+}
+
+enum PaymentMethod {
+  chapa
+  manual
+}
+
+model User {
+  id                String    @id @default(uuid())
+  username          String    @unique
+  passwordHash      String
+  email             String?   @unique
+  role              Role
+  mustChangePassword Boolean  @default(true) // forces reset of admin/registrar-issued temp passwords
+  createdBy         String?   // id of the Admin/Registrar who issued this account
+  createdAt         DateTime  @default(now())
+
+  staffProfile      StaffProfile?
+  studentProfile    Student?
+  verifiedPayments  Payment[] @relation("VerifiedBy")
+  taughtExams       Exam[]    @relation("TeacherExams")
+  approvedGrades    Grade[]   @relation("GradeApprover")
+  enteredGrades     Grade[]   @relation("GradeTeacher")
+  assignedCourses   Course[]  @relation("CourseTeacher")
+
+  @@index([role])
+}
+
+model Department {
+  id        String   @id @default(uuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+
+  staff     StaffProfile[]
+  students  Student[]
+  courses   Course[]
+}
+
+model StaffProfile {
+  id           String     @id @default(uuid())
+  userId       String     @unique
+  user         User       @relation(fields: [userId], references: [id])
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id])
+
+  @@index([departmentId])
+}
+
+model Student {
+  id              String        @id @default(uuid())
+  userId          String        @unique
+  user            User          @relation(fields: [userId], references: [id])
+  departmentId    String
+  department      Department    @relation(fields: [departmentId], references: [id])
+  currentSemester Int           @default(1)
+  paymentStatus   PaymentStatus @default(pending)
+
+  grades          Grade[]
+  payments        Payment[]
+
+  @@index([departmentId])
+}
+
+model Course {
+  id           String     @id @default(uuid())
+  name         String
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id])
+  teacherId    String?
+  teacher      User?      @relation("CourseTeacher", fields: [teacherId], references: [id])
+
+  exams        Exam[]
+  grades       Grade[]
+
+  @@index([departmentId])
+  @@index([teacherId])
+}
+
+model Exam {
+  id        String     @id @default(uuid())
+  title     String
+  courseId  String
+  course    Course     @relation(fields: [courseId], references: [id])
+  teacherId String
+  teacher   User       @relation("TeacherExams", fields: [teacherId], references: [id])
+  status    ExamStatus @default(draft)
+  fileUrl   String?
+  createdAt DateTime   @default(now())
+
+  @@index([courseId])
+  @@index([status])
+}
+
+model Grade {
+  id           String      @id @default(uuid())
+  studentId    String
+  student      Student     @relation(fields: [studentId], references: [id])
+  courseId     String
+  course       Course      @relation(fields: [courseId], references: [id])
+  teacherId    String
+  teacher      User        @relation("GradeTeacher", fields: [teacherId], references: [id])
+  marks        Float
+  gradeLetter  String?
+  status       GradeStatus @default(pending)
+  approvedById String?
+  approvedBy   User?       @relation("GradeApprover", fields: [approvedById], references: [id])
+
+  @@unique([studentId, courseId]) // one grade record per student per course — enables a real upsert
+  @@index([studentId])
+  @@index([courseId])
+  @@index([status])
+}
+
+model Payment {
+  id           String        @id @default(uuid())
+  studentId    String
+  student      Student       @relation(fields: [studentId], references: [id])
+  amount       Float?
+  method       PaymentMethod
+  status       PaymentStatus @default(pending)
+  chapaTxRef   String?       @unique
+  note         String?       // reason for a manual Finance override (waiver, reconciliation, etc.)
+  verifiedById String?
+  verifiedBy   User?         @relation("VerifiedBy", fields: [verifiedById], references: [id])
+  createdAt    DateTime      @default(now())
+
+  @@index([studentId])
+  @@index([status])
+}
